@@ -135,7 +135,7 @@ export const openEngine = async (driver: Driver | undefined): Promise<Engine> =>
   driver === 'better-sqlite3' ? openBetterSqlite3() : openNodeSqlite();
 
 /** Runs `task` with writes allowed, in one transaction. Queries run with `query_only` on. */
-const writing = (engine: Engine, task: () => void) => {
+export const writing = (engine: Engine, task: () => void) => {
   engine.exec('PRAGMA query_only = OFF');
   engine.exec('BEGIN');
   try {

@@ -270,6 +270,6 @@ export const drizzleMd = async <TSchema extends Record<string, object>>(
     return subscription;
   };
 
-  const { isClosed: _, ...rest } = index;
+  const { isClosed: _, models: __, ...rest } = index;
   return { db, live, ...rest };
 };

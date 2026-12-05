@@ -96,6 +96,6 @@ export const drizzleMd = async <TSchema extends Record<string, object>>(
     return { rows };
   };
 
-  const { isClosed: _, ...rest } = index;
+  const { isClosed: _, models: __, ...rest } = index;
   return { db: drizzle(callback, { schema: options.schema }), ...rest };
 };

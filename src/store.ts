@@ -69,7 +69,17 @@ export interface StoreOptions<TParam> {
 }
 
 export interface Store<TParam> {
+  /** Absolute root folder. */
+  readonly root: string;
+  /** The current tables. Tables added or removed while watching change this array in place. */
   readonly tables: readonly TableState<TParam>[];
+  /** Adds an empty table state for a model whose table already exists in the index. */
+  readonly addTable: (model: TableModel) => TableState<TParam>;
+  /**
+   * Forgets a table and returns an `unlink` event for each of its rows. The caller drops the table
+   * from the index.
+   */
+  readonly removeTable: (state: TableState<TParam>) => ChangeEvent[];
   readonly isRowFile: (fileName: string) => boolean;
   readonly syncFile: (
     state: TableState<TParam>,
@@ -117,13 +127,19 @@ export const createStore = <TParam>(options: StoreOptions<TParam>): Store<TParam
   const { backend, onDiagnostic } = options;
   const extensions = options.extensions.map((extension) => extension.toLowerCase());
 
-  const tables = options.models.map(
-    (model): TableState<TParam> => ({
-      model,
-      absoluteDir: join(options.root, model.dir),
-      files: new Map(),
-    }),
-  );
+  const tableState = (model: TableModel): TableState<TParam> => ({
+    model,
+    absoluteDir: join(options.root, model.dir),
+    files: new Map(),
+  });
+
+  const tables = options.models.map(tableState);
+
+  const addTable = (model: TableModel): TableState<TParam> => {
+    const state = tableState(model);
+    tables.push(state);
+    return state;
+  };
 
   const isRowFile = (fileName: string): boolean => {
     const lower = fileName.toLowerCase();
@@ -378,5 +394,29 @@ export const createStore = <TParam>(options: StoreOptions<TParam>): Store<TParam
       };
     });
 
-  return { tables, isRowFile, syncFile, syncTable, syncAll, diagnostics, report };
+  const removeTable = (state: TableState<TParam>): ChangeEvent[] => {
+    const position = tables.indexOf(state);
+    if (position === -1) {
+      return [];
+    }
+    tables.splice(position, 1);
+    const events = [...state.files]
+      .filter(([, entry]) => entry.key !== undefined)
+      .map(([fileName]) => event('unlink', state, fileName));
+    state.files.clear();
+    return events;
+  };
+
+  return {
+    root: options.root,
+    tables,
+    addTable,
+    removeTable,
+    isRowFile,
+    syncFile,
+    syncTable,
+    syncAll,
+    diagnostics,
+    report,
+  };
 };

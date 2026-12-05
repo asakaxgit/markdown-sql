@@ -20,7 +20,8 @@ All three share the loader, validation, diagnostics, watcher and lifecycle (`cor
 - **Columns.** Six types (`text`, `integer`, `real`, `boolean`, `date`, `json`) map onto the same value kinds the Drizzle columns use, so `coerce.ts` checks them with the same code. Without `columns`, `columns.ts` reads every file once before the first load and picks one type per key: booleans, whole numbers, numbers, strings, or `json` for any list or mapping; mixed scalars widen to `text`. Inferred columns are never required. The key column is `TEXT PRIMARY KEY NOT NULL`, the body column `TEXT NOT NULL`.
 - **Storage.** Booleans are `1` / `0`, dates ISO 8601 text, `json` columns JSON text for SQLite's `json_*` functions.
 - **Queries.** `query()` runs one statement through the same two read-only layers as `markdown-sql/drizzle` and returns rows as objects keyed by result column name. The template tag joins the strings with `?` and binds every value, so values never become SQL text.
-- **Why not infer again on change.** The table structure is fixed after startup, like a Drizzle schema. New keys are counted in `report().unknownKeys`; declaring them or restarting adds them. Re-inferring under a running watcher would change the columns of a table between two queries.
+- **Why not infer again on change.** The structure of an existing table is fixed once it is created, like a Drizzle schema. New keys are counted in `report().unknownKeys`; declaring them or restarting adds them. Re-inferring under a running watcher would change the columns of a table between two queries.
+- **New and removed folders.** Without `tables`, the watcher also watches `root`. A new folder is watched as *pending* until it holds a row file, then its columns are inferred from the files present, its `CREATE TABLE` runs, and it loads like any table (`table-added` diagnostic, `add` events). Waiting for the first file matters because `mkdir` then save is the usual order, and a table inferred from an empty folder would have no columns. A removed folder drops its table (`DROP TABLE`, `unlink` events, `table-removed` diagnostic). Updates still queued for a dropped table are skipped. With `tables` or a Drizzle schema, folders only load, empty and reload declared tables.
 
 ### SQLite drivers
 
@@ -57,7 +58,7 @@ markdown files ──read──▶ parseMarkdown ──▶ buildRow ──▶ in
 | `frontmatter.ts` | Splits the `---` block from the body and walks the YAML AST into `JsonValue`. YAML 1.2 core schema, so dates stay strings and nothing is typed `any`. |
 | `coerce.ts` | Converts each value for its column spec (value kind, SQL type, enum values), applies the spec's default, then its `bind`. For Drizzle columns those are `.default()`, `.$defaultFn()` and SQL defaults and the column's own `mapToDriverValue`, so storage matches what Drizzle expects when reading. |
 | `store.ts` | Per-table file state (checksum, key, diagnostics, unknown keys). Reads and plans every file of a folder, then hands the whole batch to the backend (`IndexBackend.apply`: delete keys, insert rows) in one transaction. If the batch fails it retries file by file, so only the file the database rejects becomes a `sql-error`. |
-| `watcher.ts` | `fs.watch` per table folder, debounced per file. A missing file name in the event triggers a folder re-scan. |
+| `watcher.ts` | `fs.watch` per table folder, debounced per file. A missing file name in the event triggers a folder re-scan. One more `fs.watch` on `root` notices table folders that appear or disappear. |
 | `core.ts` | Shared by all three entry points: first load, `onInvalid`, the update queue, watcher, `subscribe`, `settled`, `reload`, `report` and `close`. |
 | `read-only.ts` | The statement prefix check and the `READ_ONLY` / `CLOSED` errors. |
 | `engine.ts` | The small synchronous SQLite driver surface (`exec`, `run`, `rows` as arrays, so joined columns with the same name survive, and `table` with column names), driver selection and the SQLite `IndexBackend`. |
@@ -188,4 +189,3 @@ Type changes (e.g. text to timestamp) reuse `coerce.ts` to check every value bef
 
 ## Open questions
 
-- Should the watcher also watch `root` so table folders created later are picked up?

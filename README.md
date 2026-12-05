@@ -270,6 +270,11 @@ await md.close();
 
 The watcher uses `fs.watch` on each table folder. Events are debounced per file, each file is hashed so saves without changes are skipped, and editor files (dotfiles such as `.post.md.swp`, `*~`, `#post.md#`, `*.tmp`) are ignored. Atomic saves (write a temp file, then rename) work. While watching, invalid files are always skipped and reported, so one typo doesn't stop your dev server; the row comes back once the file is fixed. `md.reload()` re-scans everything by hand.
 
+`root` is watched too:
+
+- **Without `tables` (plain `markdown-sql`):** a folder created under `root` becomes a table as soon as it holds a row file, with columns inferred from the files present then, as on startup. `onDiagnostic` gets a `table-added` diagnostic, every row gets an `add` event, and `md.tables()` and `md.report()` include the new table. Removing a table folder drops its table, sends an `unlink` event per row and a `table-removed` diagnostic. Folders starting with `.` or `_` are still skipped.
+- **With `tables`, or a Drizzle schema:** the set of tables stays fixed, but a declared table whose folder is created, removed or re-created while watching is loaded, emptied or reloaded to match.
+
 ## Read-only
 
 Version 1 doesn't write files. `md.query()` and `md.sql` accept only `SELECT`, `WITH`, `VALUES` and `EXPLAIN`, and SQLite's `query_only` mode backs that up, so writes hidden in `WITH` fail too. Any `insert`, `update`, `delete`, DDL or `PRAGMA` sent through `md.db` in `markdown-sql/drizzle` is rejected with a `MarkdownSqlError` whose `code` is `READ_ONLY`. Drizzle wraps it in its own `DrizzleQueryError`, so check with `isMarkdownSqlError(error, 'READ_ONLY')` or `findMarkdownSqlError(error)`.
@@ -393,7 +398,7 @@ const md = await drizzleMd({
 - The plain `markdown-sql` entry only offers SQLite; Postgres is available through `markdown-sql/pg` with a Drizzle schema.
 - `markdown-sql/drizzle` and `markdown-sql/pg`: generated columns, `blob({ mode: 'buffer' })` columns and unique or foreign key constraints are not applied to the index. Foreign keys still work in joins and relations.
 - The index lives in memory and is rebuilt on every start.
-- The watcher doesn't notice a table folder that is created after `watch()` starts.
+- A table added while watching infers its columns from the files present when it appears. Keys that only show up in files added later are counted as unknown keys, as for any other inferred table.
 - `markdown-sql/pg`: only tables and enums in the default `public` schema; foreign keys, checks and generated columns declared in `pgTable` are not applied yet (indexes and unique indexes are).
 
 ## Roadmap

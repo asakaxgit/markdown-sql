@@ -2,7 +2,7 @@ import { resolve } from 'node:path';
 import { createMarkdownSqlError, type Diagnostic, formatDiagnostic } from './errors.js';
 import { schemaHash, type TableModel } from './model.js';
 import { type ChangeEvent, createStore, type IndexBackend, type TableReport } from './store.js';
-import { startWatcher, type Watcher, type WatchOptions } from './watcher.js';
+import { type DynamicTables, startWatcher, type Watcher, type WatchOptions } from './watcher.js';
 
 export type InvalidFileMode = 'throw' | 'skip';
 
@@ -53,6 +53,8 @@ export interface MarkdownSqlIndex {
 
 export interface IndexHandle extends MarkdownSqlIndex {
   readonly isClosed: () => boolean;
+  /** The current table models, including tables added while watching. */
+  readonly models: () => readonly TableModel[];
 }
 
 export interface OpenIndexOptions<TParam> {
@@ -63,6 +65,8 @@ export interface OpenIndexOptions<TParam> {
   readonly closeBackend: () => Promise<void>;
   /** Runs once after the first load, e.g. to build indexes over the loaded rows. */
   readonly afterLoad?: () => Promise<void>;
+  /** Tables that follow the folders under root while watching. */
+  readonly dynamic?: DynamicTables;
 }
 
 /**
@@ -70,7 +74,7 @@ export interface OpenIndexOptions<TParam> {
  * listeners and lifecycle. The entry points add their query surface on top.
  */
 export const openIndex = async <TParam>(open: OpenIndexOptions<TParam>): Promise<IndexHandle> => {
-  const { options, models, backend, closeBackend, afterLoad } = open;
+  const { options, models, backend, closeBackend, afterLoad, dynamic } = open;
   const userDiagnostic = options.onDiagnostic ?? (() => undefined);
   const store = createStore({
     backend,
@@ -146,6 +150,7 @@ export const openIndex = async <TParam>(open: OpenIndexOptions<TParam>): Promise
           void enqueue(task);
         },
         onDiagnostic: userDiagnostic,
+        ...(dynamic === undefined ? {} : { dynamic }),
       },
       watchOptions,
     );
@@ -155,11 +160,14 @@ export const openIndex = async <TParam>(open: OpenIndexOptions<TParam>): Promise
     watch(options.watch === true ? {} : options.watch);
   }
 
+  const currentModels = () => store.tables.map((state) => state.model);
+
   return {
     isClosed: () => closed,
+    models: currentModels,
     diagnostics: () => store.diagnostics(),
     report: () => ({
-      schemaHash: schemaHash(models),
+      schemaHash: schemaHash(currentModels()),
       tables: store.report(),
       diagnostics: store.diagnostics(),
     }),

@@ -17,10 +17,12 @@ import {
   openEngine,
   type SqlParam,
   type SqlValue,
+  writing,
 } from './engine.js';
 import { createMarkdownSqlError, findMarkdownSqlError } from './errors.js';
-import type { ColumnRole, TableModel } from './model.js';
+import { type ColumnRole, quoteIdentifier, type TableModel } from './model.js';
 import { closedError, READ_STATEMENT, readOnlyError } from './read-only.js';
+import type { DynamicTables } from './watcher.js';
 
 export interface MarkdownSqlOptions extends BaseOptions {
   /**
@@ -76,12 +78,18 @@ export interface MarkdownSql extends MarkdownSqlIndex {
     strings: TemplateStringsArray,
     ...values: readonly MarkdownSqlParam[]
   ) => Promise<readonly MarkdownSqlRow[]>;
-  /** The tables and columns of the index, including inferred ones. */
+  /**
+   * The tables and columns of the index, including inferred ones and, without `tables`, tables
+   * added for folders created while watching.
+   */
   readonly tables: () => readonly TableInfo[];
 }
 
 const isSqliteReadOnlyError = <T>(error: T): error is T & Error =>
   error instanceof Error && /readonly|read-only|query_only/i.test(error.message);
+
+/** Folders starting with `.` or `_` are not tables. */
+const isTableDir = (name: string): boolean => !/^[._]/.test(name);
 
 const discoverTables = async (
   root: string,
@@ -97,7 +105,7 @@ const discoverTables = async (
     );
   }
   const tables = entries
-    .filter((entry) => entry.isDirectory() && !/^[._]/.test(entry.name))
+    .filter((entry) => entry.isDirectory() && isTableDir(entry.name))
     .map((entry) => entry.name)
     .sort((a, b) => a.localeCompare(b));
   if (tables.length === 0) {
@@ -106,27 +114,54 @@ const discoverTables = async (
   return Object.fromEntries(tables.map((table) => [table, {}]));
 };
 
+const buildModel = async (
+  options: MarkdownSqlOptions,
+  table: string,
+  tableOptions: MarkdownSqlTableOptions,
+): Promise<TableModel> => {
+  const reserved = [tableOptions.key ?? 'id'];
+  if (tableOptions.body !== false) {
+    reserved.push(tableOptions.body ?? 'body');
+  }
+  const columns =
+    tableOptions.columns ??
+    (await inferColumns(
+      join(resolve(options.root), tableOptions.dir ?? table),
+      options.extensions ?? ['.md'],
+      reserved,
+    ));
+  return buildMarkdownSqlModel(table, tableOptions, columns);
+};
+
 const buildModels = async (options: MarkdownSqlOptions): Promise<readonly TableModel[]> => {
-  const root = resolve(options.root);
-  const tables = options.tables ?? (await discoverTables(root));
-  const extensions = options.extensions ?? ['.md'];
+  const tables = options.tables ?? (await discoverTables(resolve(options.root)));
   const entries = Object.entries(tables);
   if (entries.length === 0) {
     throw createMarkdownSqlError('CONFIG', 'tables is empty: declare at least one table.');
   }
   const models: TableModel[] = [];
   for (const [table, tableOptions] of entries) {
-    const reserved = [tableOptions.key ?? 'id'];
-    if (tableOptions.body !== false) {
-      reserved.push(tableOptions.body ?? 'body');
-    }
-    const columns =
-      tableOptions.columns ??
-      (await inferColumns(join(root, tableOptions.dir ?? table), extensions, reserved));
-    models.push(buildMarkdownSqlModel(table, tableOptions, columns));
+    models.push(await buildModel(options, table, tableOptions));
   }
   return models;
 };
+
+/** Without `tables`, folders created or removed under root while watching add or drop tables. */
+const dynamicTables = (options: MarkdownSqlOptions, engine: Engine): DynamicTables => ({
+  isTableDir,
+  add: async (dir) => {
+    const model = await buildModel(options, dir, {});
+    writing(engine, () => {
+      engine.exec(model.ddl);
+    });
+    return model;
+  },
+  drop: async (model) => {
+    writing(engine, () => {
+      engine.exec(`DROP TABLE IF EXISTS ${quoteIdentifier(model.name)}`);
+    });
+  },
+});
 
 const TYPES_BY_SQL: Readonly<Record<string, ColumnType>> = { integer: 'integer', real: 'real' };
 
@@ -201,6 +236,7 @@ export const markdownSql = async (options: MarkdownSqlOptions): Promise<Markdown
     closeBackend: async () => {
       engine.close();
     },
+    ...(options.tables === undefined ? { dynamic: dynamicTables(options, engine) } : {}),
   });
 
   const query = async (statement: string, params: readonly MarkdownSqlParam[] = []) => {
@@ -210,13 +246,12 @@ export const markdownSql = async (options: MarkdownSqlOptions): Promise<Markdown
     return runQuery(engine, statement, params);
   };
 
-  const infos = models.map(tableInfo);
-  const { isClosed: _, ...rest } = index;
+  const { isClosed: _, models: currentModels, ...rest } = index;
   return {
     ...rest,
     query,
     sql: (strings, ...values) => query(strings.join('?'), values),
-    tables: () => infos,
+    tables: () => currentModels().map(tableInfo),
   };
 };
 
