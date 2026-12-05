@@ -24,9 +24,13 @@ All three share the loader, validation, diagnostics, watcher and lifecycle (`cor
 
 ### SQLite drivers
 
-- **Default `node:sqlite`.** Built into Node.js, so installing `markdown-sql` compiles or downloads nothing. It needs `StatementSync#setReturnArrays` (Node.js 22.16 or later) so joined columns with the same name survive.
+- **Default `node:sqlite`.** Built into Node.js, so installing `markdown-sql` compiles or downloads nothing. It needs `StatementSync#setReturnArrays` so joined columns with the same name survive; Node.js 26, the engines floor, has it.
 - **`better-sqlite3`** is an optional peer dependency, used with `driver: 'better-sqlite3'`. Both drivers go through the same `Engine` surface and pass the same tests.
-- **Fallback.** Without an explicit `driver`, a missing or too old `node:sqlite` falls back to `better-sqlite3` when it can be imported and reports a `startup-warning`, so Node.js 22.0 to 22.15 users who already have better-sqlite3 keep working. With neither, or when the driver chosen explicitly can't load, startup rejects with a `CONFIG` error naming the Node.js version and what to install. An explicit `driver` never falls back.
+- **No fallback.** Without an explicit `driver`, MarkdownSQL opens `node:sqlite`; it never switches to `better-sqlite3` on its own, so the driver is never a surprise. When the driver in use can't load, startup rejects with a `CONFIG` error naming the Node.js version and what to install.
+
+### Node.js version
+
+- `engines.node` is `>=26`, the Active LTS line when this was written (Node.js 26 "Lithium", Active LTS from 2026-10-28). CI tests Node.js 26 only. Node.js 24 and 22 are Maintenance LTS and no longer supported.
 
 ## Layout
 

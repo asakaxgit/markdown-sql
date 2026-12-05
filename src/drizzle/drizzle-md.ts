@@ -21,10 +21,9 @@ export interface DrizzleMdOptions<TSchema extends Record<string, object>> extend
   /** Per-table folder, key column and body column. */
   readonly tables?: TablesOptions<TSchema>;
   /**
-   * SQLite driver for the in-memory index. Defaults to Node's built-in `node:sqlite` (Node.js
-   * 22.16 or later). Without a usable `node:sqlite`, the default falls back to `better-sqlite3`
-   * when it is installed and reports a `startup-warning`. `better-sqlite3` is an optional peer
-   * dependency: install it to use `driver: 'better-sqlite3'`.
+   * SQLite driver for the in-memory index. Defaults to Node's built-in `node:sqlite`.
+   * `better-sqlite3` is an optional peer dependency: install it to use `driver: 'better-sqlite3'`.
+   * A driver that can't load is a `CONFIG` error; there is no fallback to the other one.
    */
   readonly driver?: Driver;
 }
@@ -53,7 +52,7 @@ export const drizzleMd = async <TSchema extends Record<string, object>>(
   options: DrizzleMdOptions<TSchema>,
 ): Promise<DrizzleMd<TSchema>> => {
   const models = buildModels(options.schema, options.tables, sqliteDialect);
-  const engine = await openEngine(options.driver, options.onDiagnostic);
+  const engine = await openEngine(options.driver);
   try {
     for (const model of models) {
       engine.exec(model.ddl);
