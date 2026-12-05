@@ -102,7 +102,7 @@
   "peerDependencies": {
     "@electric-sql/pglite": "^0.5.17",
     "@electric-sql/pglite-prepopulatedfs": "^0.5.17",
-    "drizzle-orm": "^0.45.0"
+    "drizzle-orm": ">=0.42.0 <0.46.0"
   },
   "peerDependenciesMeta": {
     "@electric-sql/pglite": {
