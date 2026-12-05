@@ -179,6 +179,20 @@ export const inferColumns = async (
 const keySpec: ColumnSpec = markdownSqlColumnSpec({ type: 'text', required: true });
 const bodySpec: ColumnSpec = markdownSqlColumnSpec({ type: 'text', required: true });
 
+const createTableSql = (table: string, models: readonly ColumnModel[]): string => {
+  const definitions = models.map((model) => {
+    const parts = [quoteIdentifier(model.name), model.spec.sqlType.toUpperCase()];
+    if (model.role === 'key') {
+      parts.push('PRIMARY KEY');
+    }
+    if (model.spec.notNull) {
+      parts.push('NOT NULL');
+    }
+    return parts.join(' ');
+  });
+  return `CREATE TABLE ${quoteIdentifier(table)} (${definitions.join(', ')})`;
+};
+
 /**
  * Builds the model of one table: the key column (TEXT primary key, from the file name), then the
  * frontmatter columns in order, then the body column unless `body` is `false`.
@@ -218,22 +232,42 @@ export const buildMarkdownSqlModel = (
   if (bodyName !== false) {
     models.push({ key: bodyName, name: bodyName, role: 'body', spec: bodySpec });
   }
-  const definitions = models.map((model) => {
-    const parts = [quoteIdentifier(model.name), model.spec.sqlType.toUpperCase()];
-    if (model.role === 'key') {
-      parts.push('PRIMARY KEY');
-    }
-    if (model.spec.notNull) {
-      parts.push('NOT NULL');
-    }
-    return parts.join(' ');
-  });
   return {
     schemaKey: table,
     name: table,
     dir: options.dir ?? table,
     columns: models,
     keyColumn,
-    ddl: `CREATE TABLE ${quoteIdentifier(table)} (${definitions.join(', ')})`,
+    ddl: createTableSql(table, models),
   };
 };
+
+/**
+ * Appends inferred columns to a table model, after the body column, the order `ALTER TABLE ... ADD
+ * COLUMN` gives them in the database. The existing columns keep their types.
+ */
+export const extendMarkdownSqlModel = (
+  model: TableModel,
+  columns: Readonly<Record<string, ColumnType>>,
+): TableModel => {
+  const added = Object.entries(columns).map(
+    ([key, type]): ColumnModel => ({
+      key,
+      name: key,
+      role: 'data',
+      spec: markdownSqlColumnSpec({ type }),
+    }),
+  );
+  const all = [...model.columns, ...added];
+  return { ...model, columns: all, ddl: createTableSql(model.name, all) };
+};
+
+/** The `ALTER TABLE` statements that add `columns` to `table`. */
+export const addColumnStatements = (
+  table: string,
+  columns: Readonly<Record<string, ColumnType>>,
+): string[] =>
+  Object.entries(columns).map(
+    ([key, type]) =>
+      `ALTER TABLE ${quoteIdentifier(table)} ADD COLUMN ${quoteIdentifier(key)} ${SQL_TYPES[type].toUpperCase()}`,
+  );

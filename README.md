@@ -270,6 +270,14 @@ await md.close();
 
 The watcher uses `fs.watch` on each table folder. Events are debounced per file, each file is hashed so saves without changes are skipped, and editor files (dotfiles such as `.post.md.swp`, `*~`, `#post.md#`, `*.tmp`) are ignored. Atomic saves (write a temp file, then rename) work. While watching, invalid files are always skipped and reported, so one typo doesn't stop your dev server; the row comes back once the file is fixed. `md.reload()` re-scans everything by hand.
 
+`root` is watched too:
+
+- **Without `tables` (plain `markdown-sql`):** a folder created under `root` becomes a table as soon as it holds a row file, with columns inferred from the files present then, as on startup. `onDiagnostic` gets a `table-added` diagnostic, every row gets an `add` event, and `md.tables()` and `md.report()` include the new table. Removing a table folder drops its table, sends an `unlink` event per row and a `table-removed` diagnostic. Folders starting with `.` or `_` are still skipped.
+- **Empty `root`:** with `watch` on, `markdownSql()` starts with no tables when `root` has no table folders yet (`md.tables()` is `[]`); they appear as folders are created. Without `watch`, an empty `root` is a `CONFIG` error, and a `root` that doesn't exist is one either way.
+- **With `tables`, or a Drizzle schema:** the set of tables stays fixed, but a declared table whose folder is created, removed or re-created while watching is loaded, emptied or reloaded to match.
+
+**New frontmatter keys.** In a table whose columns are inferred (plain `markdown-sql` without `columns`), a key that no column has yet gets one while watching, and on `md.reload()`: the column is added with `ALTER TABLE ... ADD COLUMN`, typed from the files as they are then (the same rules as on startup), and the files that use the key are re-read so their values land in it. `onDiagnostic` gets a `table-extended` diagnostic that lists the new columns, and the rows that change get `change` events. Existing columns keep their type and their place: a value that no longer fits one, such as `views: 1.5` in an integer column, is reported as `type-mismatch` and that file is left out until you fix it or restart, which infers again. New columns come after `body`, so `select *` lists columns in a different order than a restart would. Tables with declared `columns` never change; their extra keys stay in `report().unknownKeys`. If a column can't be added (SQLite column names ignore case, so `Title` clashes with `title`), a `watch-error` is reported and the key stays an unknown key.
+
 ## Read-only
 
 Version 1 doesn't write files. `md.query()` and `md.sql` accept only `SELECT`, `WITH`, `VALUES` and `EXPLAIN`, and SQLite's `query_only` mode backs that up, so writes hidden in `WITH` fail too. Any `insert`, `update`, `delete`, DDL or `PRAGMA` sent through `md.db` in `markdown-sql/drizzle` is rejected with a `MarkdownSqlError` whose `code` is `READ_ONLY`. Drizzle wraps it in its own `DrizzleQueryError`, so check with `isMarkdownSqlError(error, 'READ_ONLY')` or `findMarkdownSqlError(error)`.
@@ -389,11 +397,10 @@ const md = await drizzleMd({
 
 - Read-only in version 1: edit the markdown files to change data.
 - One folder per table and one level deep: files in sub-folders are not read.
-- The plain `markdown-sql` entry infers columns once, on the first load. A frontmatter key that first appears later is counted in `report()` as an unknown key until you restart or declare it in `columns`.
+- The plain `markdown-sql` entry only ever adds columns to an inferred table after the first load: a new frontmatter key gets a column, but the type of an existing column is fixed until you restart.
 - The plain `markdown-sql` entry only offers SQLite; Postgres is available through `markdown-sql/pg` with a Drizzle schema.
 - `markdown-sql/drizzle` and `markdown-sql/pg`: generated columns, `blob({ mode: 'buffer' })` columns and unique or foreign key constraints are not applied to the index. Foreign keys still work in joins and relations.
 - The index lives in memory and is rebuilt on every start.
-- The watcher doesn't notice a table folder that is created after `watch()` starts.
 - `markdown-sql/pg`: only tables and enums in the default `public` schema; foreign keys, checks and generated columns declared in `pgTable` are not applied yet (indexes and unique indexes are).
 
 ## Roadmap
