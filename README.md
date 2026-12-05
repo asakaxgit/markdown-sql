@@ -133,6 +133,8 @@ With `tables`, only the listed tables are loaded; a table without `columns` stil
 npm install markdown-sql drizzle-orm
 ```
 
+Both Drizzle entry points support `drizzle-orm` 0.42 to 0.45 (peer range `>=0.42.0 <0.46.0`); CI runs the tests against the lowest and the newest release. The drizzle-orm 1.0 release candidates are not supported yet.
+
 ```typescript
 import { eq, relations } from 'drizzle-orm';
 import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';

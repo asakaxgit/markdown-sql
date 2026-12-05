@@ -41,3 +41,25 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: npm run check:dist
+
+  # The drizzle-orm peer range is >=0.42.0 <0.46.0: test its lowest release and the newest one.
+  drizzle:
+    name: Drizzle ORM ${{ matrix.drizzle }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        drizzle: ['0.42.0', '0.45']
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          cache: npm
+
+      - run: npm ci
+      - run: npm install --no-save drizzle-orm@${{ matrix.drizzle }}
+      - run: npm ls drizzle-orm
+      - run: npm run typecheck
+      - run: npx vitest run
