@@ -28,7 +28,12 @@ export interface MarkdownSqlOptions extends BaseOptions {
    * `_`) is a table named after the folder, with columns inferred from its files.
    */
   readonly tables?: Readonly<Record<string, MarkdownSqlTableOptions>>;
-  /** SQLite driver for the in-memory index. Defaults to `better-sqlite3`. */
+  /**
+   * SQLite driver for the in-memory index. Defaults to Node's built-in `node:sqlite` (Node.js
+   * 22.16 or later). Without a usable `node:sqlite`, the default falls back to `better-sqlite3`
+   * when it is installed and reports a `startup-warning`. `better-sqlite3` is an optional peer
+   * dependency: install it to use `driver: 'better-sqlite3'`.
+   */
   readonly driver?: Driver;
 }
 
@@ -179,7 +184,7 @@ const runQuery = (
  */
 export const markdownSql = async (options: MarkdownSqlOptions): Promise<MarkdownSql> => {
   const models = await buildModels(options);
-  const engine = await openEngine(options.driver ?? 'better-sqlite3');
+  const engine = await openEngine(options.driver, options.onDiagnostic);
   try {
     for (const model of models) {
       engine.exec(model.ddl);

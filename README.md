@@ -18,7 +18,11 @@ MarkdownSQL reads the files into an in-memory SQLite database and gives you read
 npm install markdown-sql
 ```
 
-Node.js 22 or later. The default SQLite driver is [better-sqlite3](https://github.com/WiseLibs/better-sqlite3), which installs a prebuilt binary. Node's built-in `node:sqlite` works too (`driver: 'node:sqlite'`, Node.js 22.16 or later). `drizzle-orm` and PGlite are optional peer dependencies, needed only for `markdown-sql/drizzle` and `markdown-sql/pg`.
+Node.js 22 or later. The default SQLite driver is Node's built-in [`node:sqlite`](https://nodejs.org/api/sqlite.html) (Node.js 22.16 or later), so there is no native module to install. [better-sqlite3](https://github.com/WiseLibs/better-sqlite3) is an optional peer dependency: install it and pass `driver: 'better-sqlite3'` to use it. On a Node.js without a usable `node:sqlite` (22.0 to 22.15), the default falls back to better-sqlite3 when it is installed and reports a `startup-warning` through `onDiagnostic`; with neither, `markdownSql()` rejects with a `CONFIG` error that says what to install. Node.js 22 may print an `ExperimentalWarning` the first time `node:sqlite` loads. `drizzle-orm` and PGlite are optional peer dependencies too, needed only for `markdown-sql/drizzle` and `markdown-sql/pg`.
+
+```bash
+npm install markdown-sql better-sqlite3 # only if you want driver: 'better-sqlite3'
+```
 
 ## Quick start
 
@@ -275,7 +279,7 @@ Version 1 doesn't write files. `md.query()` and `md.sql` accept only `SELECT`, `
 **Same function, different import.** Both Drizzle entry points export `drizzleMd` with the same options and the same result. The import path picks the engine:
 
 ```typescript
-import { drizzleMd } from 'markdown-sql/drizzle'; // SQLite (better-sqlite3 or node:sqlite), sqliteTable schemas
+import { drizzleMd } from 'markdown-sql/drizzle'; // SQLite (node:sqlite or better-sqlite3), sqliteTable schemas
 import { drizzleMd } from 'markdown-sql/pg'; // PGlite (Postgres), pgTable schemas
 ```
 

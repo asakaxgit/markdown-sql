@@ -1,5 +1,5 @@
 import { toSqlParam } from './coerce.js';
-import { createMarkdownSqlError } from './errors.js';
+import { createMarkdownSqlError, type Diagnostic } from './errors.js';
 import { quoteIdentifier } from './model.js';
 import type { IndexBackend } from './store.js';
 
@@ -30,8 +30,37 @@ export interface Engine {
   readonly close: () => void;
 }
 
+const messageOf = <T>(error: T): string => (error instanceof Error ? error.message : String(error));
+
+const causeOf = <T>(error: T): { readonly cause?: Error } =>
+  error instanceof Error ? { cause: error } : {};
+
+const loadBetterSqlite3 = async () => {
+  try {
+    return await import('better-sqlite3');
+  } catch (error) {
+    throw createMarkdownSqlError(
+      'CONFIG',
+      `The better-sqlite3 driver could not be loaded (${messageOf(error)}). Install it with npm install better-sqlite3 (or rebuild it after a Node.js upgrade), or use the built-in node:sqlite driver.`,
+      causeOf(error),
+    );
+  }
+};
+
+const loadNodeSqlite = async () => {
+  try {
+    return await import('node:sqlite');
+  } catch (error) {
+    throw createMarkdownSqlError(
+      'CONFIG',
+      `The node:sqlite driver is not available in Node.js ${process.versions.node} (${messageOf(error)}). It needs Node.js 22.16 or later; or install better-sqlite3 and set driver: 'better-sqlite3'.`,
+      causeOf(error),
+    );
+  }
+};
+
 const openBetterSqlite3 = async (): Promise<Engine> => {
-  const { default: Database } = await import('better-sqlite3');
+  const { default: Database } = await loadBetterSqlite3();
   const db = new Database(':memory:');
   return {
     driver: 'better-sqlite3',
@@ -68,14 +97,14 @@ const openBetterSqlite3 = async (): Promise<Engine> => {
 };
 
 const openNodeSqlite = async (): Promise<Engine> => {
-  const { DatabaseSync } = await import('node:sqlite');
+  const { DatabaseSync } = await loadNodeSqlite();
   const db = new DatabaseSync(':memory:');
   const probe = db.prepare('SELECT 1');
   if (typeof probe.setReturnArrays !== 'function') {
     db.close();
     throw createMarkdownSqlError(
       'CONFIG',
-      'The node:sqlite driver needs StatementSync#setReturnArrays (Node.js 22.16 or later).',
+      `The node:sqlite driver needs StatementSync#setReturnArrays (Node.js 22.16 or later); this is Node.js ${process.versions.node}. Upgrade Node.js, or install better-sqlite3 and set driver: 'better-sqlite3'.`,
     );
   }
   return {
@@ -106,8 +135,43 @@ const openNodeSqlite = async (): Promise<Engine> => {
   };
 };
 
-export const openEngine = (driver: Driver): Promise<Engine> =>
-  driver === 'node:sqlite' ? openNodeSqlite() : openBetterSqlite3();
+/**
+ * Opens the in-memory SQLite database. With an explicit `driver`, that driver or a `CONFIG` error.
+ * Without one, Node's built-in `node:sqlite`; when this Node.js has no usable `node:sqlite`, falls
+ * back to `better-sqlite3` (if installed) and reports a `startup-warning`.
+ */
+export const openEngine = async (
+  driver: Driver | undefined,
+  onDiagnostic: (diagnostic: Diagnostic) => void = () => undefined,
+): Promise<Engine> => {
+  if (driver === 'better-sqlite3') {
+    return openBetterSqlite3();
+  }
+  if (driver === 'node:sqlite') {
+    return openNodeSqlite();
+  }
+  try {
+    return await openNodeSqlite();
+  } catch (nodeError) {
+    let engine: Engine;
+    try {
+      engine = await openBetterSqlite3();
+    } catch (betterError) {
+      throw createMarkdownSqlError(
+        'CONFIG',
+        `No SQLite driver is available. ${messageOf(nodeError)} ${messageOf(betterError)}`,
+        causeOf(nodeError),
+      );
+    }
+    onDiagnostic({
+      code: 'startup-warning',
+      table: '',
+      file: '',
+      message: `Using better-sqlite3 because node:sqlite is not usable here: ${messageOf(nodeError)} Set driver: 'better-sqlite3' to silence this warning.`,
+    });
+    return engine;
+  }
+};
 
 /** Runs `task` with writes allowed, in one transaction. Queries run with `query_only` on. */
 const writing = (engine: Engine, task: () => void) => {
