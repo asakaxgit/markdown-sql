@@ -186,8 +186,10 @@ await md.close();
 | File part | Column |
 | --- | --- |
 | File name without the extension | The key column, `id` by default. Integer keys are parsed from names like `1.md`. |
-| Each frontmatter key | The column with the same **property name** in the Drizzle table (`author`, not the SQL name). |
+| Each frontmatter key | The column with the same **property name** in the Drizzle table (`authorId`), or with that SQL column name (`author_id`). |
 | Markdown body | The `body` column, if the table has one. |
+
+With `authorId: text('author_id')`, a file may write either `authorId:` or `author_id:`. Writing both in one file is a `duplicate-key` diagnostic and the file is left out. A property name always wins: when a SQL column name is also another column's property name, that key fills the property's column. The key and body columns are never filled from frontmatter.
 
 Folder names default to the SQL table name. Override per table:
 

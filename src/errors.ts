@@ -3,6 +3,7 @@ export type DiagnosticCode =
   | 'missing-required'
   | 'type-mismatch'
   | 'invalid-key'
+  | 'duplicate-key'
   | 'read-error'
   | 'sql-error'
   | 'watch-error'
@@ -19,7 +20,10 @@ export interface Diagnostic {
   readonly table: string;
   /** File path relative to `root`, with forward slashes. */
   readonly file: string;
-  /** Frontmatter key (the column's property name), when the problem is in one column. */
+  /**
+   * Frontmatter key (the column's property name), when the problem is in one column. Reported as
+   * the property name even when the file used the SQL column name.
+   */
   readonly column?: string;
   readonly message: string;
 }

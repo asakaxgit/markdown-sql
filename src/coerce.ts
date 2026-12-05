@@ -175,6 +175,45 @@ const keyValue = (model: ColumnModel, stem: string): Coerced => {
   };
 };
 
+/**
+ * SQL column names that frontmatter may use instead of a data column's key (the Drizzle property
+ * name), e.g. `author_id` for `authorId: text('author_id')`. A SQL name that is also some
+ * column's key is not an alias: the exact key always wins.
+ */
+const sqlNameAliases = (model: TableModel): ReadonlyMap<string, ColumnModel> => {
+  const keys = new Set(model.columns.map((column) => column.key));
+  return new Map(
+    model.columns
+      .filter(
+        (column) => column.role === 'data' && column.name !== column.key && !keys.has(column.name),
+      )
+      .map((column) => [column.name, column]),
+  );
+};
+
+interface FrontmatterSource {
+  /** The frontmatter key holding this column's value, if any. */
+  readonly key: string | undefined;
+  /** True when both the key and the SQL column name are set. */
+  readonly conflict: boolean;
+}
+
+const frontmatterKey = (
+  file: MarkdownFile,
+  column: ColumnModel,
+  aliases: ReadonlyMap<string, ColumnModel>,
+): FrontmatterSource => {
+  const hasKey = Object.hasOwn(file.data, column.key);
+  const hasName = aliases.get(column.name) === column && Object.hasOwn(file.data, column.name);
+  if (hasKey && hasName) {
+    return { key: undefined, conflict: true };
+  }
+  if (hasKey) {
+    return { key: column.key, conflict: false };
+  }
+  return { key: hasName ? column.name : undefined, conflict: false };
+};
+
 /** Turns one parsed markdown file into a row for `model`, or diagnostics explaining why not. */
 export const buildRow = async <TParam>(
   model: TableModel,
@@ -191,8 +230,9 @@ export const buildRow = async <TParam>(
   const report = (code: DiagnosticCode, column: string, message: string) => {
     diagnostics.push({ code, table: model.schemaKey, file: relativePath, column, message });
   };
+  const aliases = sqlNameAliases(model);
   const dataKeys = new Set(model.columns.filter((c) => c.role === 'data').map((c) => c.key));
-  const unknownKeys = Object.keys(file.data).filter((k) => !dataKeys.has(k));
+  const unknownKeys = Object.keys(file.data).filter((k) => !dataKeys.has(k) && !aliases.has(k));
 
   for (const columnModel of model.columns) {
     const { spec: column } = columnModel;
@@ -202,9 +242,16 @@ export const buildRow = async <TParam>(
     } else if (columnModel.role === 'body') {
       coerced = ok(file.body);
     } else {
-      const raw = Object.hasOwn(file.data, columnModel.key)
-        ? file.data[columnModel.key]
-        : undefined;
+      const source = frontmatterKey(file, columnModel, aliases);
+      if (source.conflict) {
+        report(
+          'duplicate-key',
+          columnModel.key,
+          `both "${columnModel.key}" and its SQL column name "${columnModel.name}" are set; keep one`,
+        );
+        continue;
+      }
+      const raw = source.key === undefined ? undefined : file.data[source.key];
       if (raw === null && !column.notNull) {
         coerced = ok(null);
       } else if (raw !== undefined && raw !== null) {
