@@ -9,13 +9,15 @@ export type DiagnosticCode =
   | 'watch-error'
   | 'startup-warning'
   | 'table-added'
-  | 'table-removed';
+  | 'table-removed'
+  | 'table-extended';
 
 /**
  * A problem found in one markdown file; the file is left out of the index. `watch-error`,
- * `startup-warning`, `table-added` and `table-removed` are not about one file: their `file` is
- * empty or a folder, and they are only passed to `onDiagnostic`. `table-added` and
- * `table-removed` report a table folder created or removed under `root` while watching.
+ * `startup-warning`, `table-added`, `table-removed` and `table-extended` are not about one file:
+ * their `file` is empty or a folder, and they are only passed to `onDiagnostic`. `table-added`
+ * and `table-removed` report a table folder created or removed under `root` while watching;
+ * `table-extended` reports new columns for frontmatter keys that first appeared while watching.
  */
 export interface Diagnostic {
   readonly code: DiagnosticCode;

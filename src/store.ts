@@ -40,7 +40,8 @@ interface FileEntry<TParam> {
 }
 
 export interface TableState<TParam> {
-  readonly model: TableModel;
+  /** Replaced, never edited, when the table gets new columns. */
+  model: TableModel;
   readonly absoluteDir: string;
   readonly files: Map<string, FileEntry<TParam>>;
 }
@@ -60,12 +61,24 @@ export interface IndexBackend<TParam> extends RowContext<TParam> {
   readonly apply: (model: TableModel, changes: TableChanges<TParam>) => Promise<void>;
 }
 
+/** A table model that gained columns, and the names of the new columns. */
+export interface ExtendedModel {
+  readonly model: TableModel;
+  readonly added: readonly string[];
+}
+
 export interface StoreOptions<TParam> {
   readonly backend: IndexBackend<TParam>;
   readonly models: readonly TableModel[];
   readonly root: string;
   readonly extensions: readonly string[];
   readonly onDiagnostic: (diagnostic: Diagnostic) => void;
+  /**
+   * For tables whose columns are inferred: adds a column to the index for every frontmatter key
+   * that has none yet, and returns the new model, or `undefined` when there is nothing to add.
+   * Called before a batch that holds unknown keys is applied.
+   */
+  readonly extendTable?: (model: TableModel) => Promise<ExtendedModel | undefined>;
 }
 
 export interface Store<TParam> {
@@ -81,10 +94,8 @@ export interface Store<TParam> {
    */
   readonly removeTable: (state: TableState<TParam>) => ChangeEvent[];
   readonly isRowFile: (fileName: string) => boolean;
-  readonly syncFile: (
-    state: TableState<TParam>,
-    fileName: string,
-  ) => Promise<ChangeEvent | undefined>;
+  /** Re-reads one file. A new frontmatter key can also change other files' rows; see `withNewColumns`. */
+  readonly syncFile: (state: TableState<TParam>, fileName: string) => Promise<ChangeEvent[]>;
   readonly syncTable: (state: TableState<TParam>) => Promise<ChangeEvent[]>;
   readonly syncAll: () => Promise<ChangeEvent[]>;
   readonly diagnostics: () => Diagnostic[];
@@ -112,6 +123,9 @@ interface PlannedFile<TParam> {
   readonly fileName: string;
   readonly plan: FilePlan<TParam>;
 }
+
+const unknownKeysOf = <TParam>(plan: FilePlan<TParam>): readonly string[] =>
+  plan.kind === 'row' || plan.kind === 'invalid' ? plan.unknownKeys : [];
 
 const TEMP_SUFFIXES = ['~', '.swp', '.swx', '.tmp', '.bak'];
 
@@ -176,6 +190,7 @@ export const createStore = <TParam>(options: StoreOptions<TParam>): Store<TParam
   const planFile = async (
     state: TableState<TParam>,
     fileName: string,
+    force = false,
   ): Promise<FilePlan<TParam>> => {
     if (!isRowFile(fileName)) {
       return { kind: 'unchanged' };
@@ -202,7 +217,7 @@ export const createStore = <TParam>(options: StoreOptions<TParam>): Store<TParam
       ]);
     }
     const checksum = createHash('sha256').update(source).digest('hex');
-    if (state.files.get(fileName)?.checksum === checksum) {
+    if (!force && state.files.get(fileName)?.checksum === checksum) {
       return { kind: 'unchanged' };
     }
     const parsed = parseMarkdown(source);
@@ -332,12 +347,67 @@ export const createStore = <TParam>(options: StoreOptions<TParam>): Store<TParam
     });
   };
 
-  const syncFile = async (
+  /**
+   * When the batch holds frontmatter keys that have no column and the table's columns are
+   * inferred, adds the columns, then plans again the files that use the new keys, here and in the
+   * rest of the table, so their values land in the new columns. Existing columns keep their types.
+   * A failure is reported as a `watch-error` and the batch is applied as it is.
+   */
+  const withNewColumns = async (
     state: TableState<TParam>,
-    fileName: string,
-  ): Promise<ChangeEvent | undefined> => {
-    const [changed] = await commit(state, [{ fileName, plan: await planFile(state, fileName) }]);
-    return changed;
+    planned: readonly PlannedFile<TParam>[],
+  ): Promise<readonly PlannedFile<TParam>[]> => {
+    if (
+      options.extendTable === undefined ||
+      !planned.some((item) => unknownKeysOf(item.plan).length > 0)
+    ) {
+      return planned;
+    }
+    let extended: ExtendedModel | undefined;
+    try {
+      extended = await options.extendTable(state.model);
+    } catch (error) {
+      onDiagnostic({
+        code: 'watch-error',
+        table: state.model.schemaKey,
+        file: state.model.dir,
+        message: `cannot add columns for new frontmatter keys: ${errorMessage(error)}`,
+      });
+      return planned;
+    }
+    if (extended === undefined) {
+      return planned;
+    }
+    state.model = extended.model;
+    onDiagnostic({
+      code: 'table-extended',
+      table: extended.model.schemaKey,
+      file: extended.model.dir,
+      message: `table "${extended.model.name}" got new columns for frontmatter keys: ${extended.added.join(', ')}`,
+    });
+    const added = new Set(extended.added);
+    const usesNewKey = (keys: readonly string[]) => keys.some((key) => added.has(key));
+    const result: PlannedFile<TParam>[] = [];
+    for (const item of planned) {
+      result.push(
+        usesNewKey(unknownKeysOf(item.plan))
+          ? { fileName: item.fileName, plan: await planFile(state, item.fileName, true) }
+          : item,
+      );
+    }
+    for (const [fileName, entry] of state.files) {
+      if (usesNewKey(entry.unknownKeys) && !planned.some((item) => item.fileName === fileName)) {
+        result.push({ fileName, plan: await planFile(state, fileName, true) });
+      }
+    }
+    return result;
+  };
+
+  const syncFile = async (state: TableState<TParam>, fileName: string): Promise<ChangeEvent[]> => {
+    const planned = await withNewColumns(state, [
+      { fileName, plan: await planFile(state, fileName) },
+    ]);
+    return commit(state, planned);
   };
 
   const listFiles = async (state: TableState<TParam>): Promise<string[]> => {
@@ -363,7 +433,7 @@ export const createStore = <TParam>(options: StoreOptions<TParam>): Store<TParam
     for (const fileName of present) {
       planned.push({ fileName, plan: await planFile(state, fileName) });
     }
-    return commit(state, planned);
+    return commit(state, await withNewColumns(state, planned));
   };
 
   const syncAll = async (): Promise<ChangeEvent[]> => {

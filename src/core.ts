@@ -1,7 +1,13 @@
 import { resolve } from 'node:path';
 import { createMarkdownSqlError, type Diagnostic, formatDiagnostic } from './errors.js';
 import { schemaHash, type TableModel } from './model.js';
-import { type ChangeEvent, createStore, type IndexBackend, type TableReport } from './store.js';
+import {
+  type ChangeEvent,
+  createStore,
+  type ExtendedModel,
+  type IndexBackend,
+  type TableReport,
+} from './store.js';
 import { type DynamicTables, startWatcher, type Watcher, type WatchOptions } from './watcher.js';
 
 export type InvalidFileMode = 'throw' | 'skip';
@@ -67,6 +73,8 @@ export interface OpenIndexOptions<TParam> {
   readonly afterLoad?: () => Promise<void>;
   /** Tables that follow the folders under root while watching. */
   readonly dynamic?: DynamicTables;
+  /** Adds columns for new frontmatter keys to tables whose columns are inferred. */
+  readonly extendTable?: (model: TableModel) => Promise<ExtendedModel | undefined>;
 }
 
 /**
@@ -74,7 +82,7 @@ export interface OpenIndexOptions<TParam> {
  * listeners and lifecycle. The entry points add their query surface on top.
  */
 export const openIndex = async <TParam>(open: OpenIndexOptions<TParam>): Promise<IndexHandle> => {
-  const { options, models, backend, closeBackend, afterLoad, dynamic } = open;
+  const { options, models, backend, closeBackend, afterLoad, dynamic, extendTable } = open;
   const userDiagnostic = options.onDiagnostic ?? (() => undefined);
   const store = createStore({
     backend,
@@ -82,6 +90,7 @@ export const openIndex = async <TParam>(open: OpenIndexOptions<TParam>): Promise
     root: resolve(options.root),
     extensions: options.extensions ?? ['.md'],
     onDiagnostic: (diagnostic) => userDiagnostic(diagnostic),
+    ...(extendTable === undefined ? {} : { extendTable }),
   });
 
   try {

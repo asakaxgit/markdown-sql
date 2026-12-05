@@ -3,9 +3,11 @@ import { readdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { toSqlParam } from './coerce.js';
 import {
+  addColumnStatements,
   buildMarkdownSqlModel,
   type ColumnDefinition,
   type ColumnType,
+  extendMarkdownSqlModel,
   inferColumns,
   type MarkdownSqlTableOptions,
 } from './columns.js';
@@ -22,6 +24,7 @@ import {
 import { createMarkdownSqlError, findMarkdownSqlError } from './errors.js';
 import { type ColumnRole, quoteIdentifier, type TableModel } from './model.js';
 import { closedError, READ_STATEMENT, readOnlyError } from './read-only.js';
+import type { ExtendedModel } from './store.js';
 import type { DynamicTables } from './watcher.js';
 
 export interface MarkdownSqlOptions extends BaseOptions {
@@ -93,6 +96,7 @@ const isTableDir = (name: string): boolean => !/^[._]/.test(name);
 
 const discoverTables = async (
   root: string,
+  allowEmpty: boolean,
 ): Promise<Readonly<Record<string, MarkdownSqlTableOptions>>> => {
   let entries: Dirent[];
   try {
@@ -108,7 +112,8 @@ const discoverTables = async (
     .filter((entry) => entry.isDirectory() && isTableDir(entry.name))
     .map((entry) => entry.name)
     .sort((a, b) => a.localeCompare(b));
-  if (tables.length === 0) {
+  // While watching, folders that show up later become tables, so an empty root is fine.
+  if (tables.length === 0 && !allowEmpty) {
     throw createMarkdownSqlError('CONFIG', `The root folder ${root} has no table folders.`);
   }
   return Object.fromEntries(tables.map((table) => [table, {}]));
@@ -134,9 +139,14 @@ const buildModel = async (
 };
 
 const buildModels = async (options: MarkdownSqlOptions): Promise<readonly TableModel[]> => {
-  const tables = options.tables ?? (await discoverTables(resolve(options.root)));
+  const tables =
+    options.tables ??
+    (await discoverTables(
+      resolve(options.root),
+      options.watch !== undefined && options.watch !== false,
+    ));
   const entries = Object.entries(tables);
-  if (entries.length === 0) {
+  if (entries.length === 0 && options.tables !== undefined) {
     throw createMarkdownSqlError('CONFIG', 'tables is empty: declare at least one table.');
   }
   const models: TableModel[] = [];
@@ -162,6 +172,41 @@ const dynamicTables = (options: MarkdownSqlOptions, engine: Engine): DynamicTabl
     });
   },
 });
+
+/**
+ * Adds a column for every frontmatter key of an inferred table that has none, with the type the
+ * files now give it. Existing columns keep their types: SQLite can't change a column's type in
+ * place, and rebuilding the table under a running watcher could break a query in between.
+ * Tables with declared `columns` never change.
+ */
+const extendTable =
+  (options: MarkdownSqlOptions, engine: Engine) =>
+  async (model: TableModel): Promise<ExtendedModel | undefined> => {
+    const tableOptions = options.tables === undefined ? {} : options.tables[model.schemaKey];
+    if (tableOptions === undefined || tableOptions.columns !== undefined) {
+      return undefined;
+    }
+    const reserved = [model.keyColumn.name];
+    if (tableOptions.body !== false) {
+      reserved.push(tableOptions.body ?? 'body');
+    }
+    const inferred = await inferColumns(
+      join(resolve(options.root), model.dir),
+      options.extensions ?? ['.md'],
+      reserved,
+    );
+    const known = new Set(model.columns.map((column) => column.key));
+    const added = Object.fromEntries(Object.entries(inferred).filter(([key]) => !known.has(key)));
+    if (Object.keys(added).length === 0) {
+      return undefined;
+    }
+    writing(engine, () => {
+      for (const statement of addColumnStatements(model.name, added)) {
+        engine.exec(statement);
+      }
+    });
+    return { model: extendMarkdownSqlModel(model, added), added: Object.keys(added) };
+  };
 
 const TYPES_BY_SQL: Readonly<Record<string, ColumnType>> = { integer: 'integer', real: 'real' };
 
@@ -237,6 +282,7 @@ export const markdownSql = async (options: MarkdownSqlOptions): Promise<Markdown
       engine.close();
     },
     ...(options.tables === undefined ? { dynamic: dynamicTables(options, engine) } : {}),
+    extendTable: extendTable(options, engine),
   });
 
   const query = async (statement: string, params: readonly MarkdownSqlParam[] = []) => {

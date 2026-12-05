@@ -94,8 +94,7 @@ export const startWatcher = <TParam>(
       if (typeof fileName !== 'string') {
         return store.syncTable(state);
       }
-      const changed = await store.syncFile(state, fileName);
-      return changed === undefined ? [] : [changed];
+      return store.syncFile(state, fileName);
     });
   };
 
