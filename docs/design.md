@@ -22,6 +22,16 @@ All three share the loader, validation, diagnostics, watcher and lifecycle (`cor
 - **Queries.** `query()` runs one statement through the same two read-only layers as `markdown-sql/drizzle` and returns rows as objects keyed by result column name. The template tag joins the strings with `?` and binds every value, so values never become SQL text.
 - **Why not infer again on change.** The table structure is fixed after startup, like a Drizzle schema. New keys are counted in `report().unknownKeys`; declaring them or restarting adds them. Re-inferring under a running watcher would change the columns of a table between two queries.
 
+### SQLite drivers
+
+- **Default `node:sqlite`.** Built into Node.js, so installing `markdown-sql` compiles or downloads nothing. It needs `StatementSync#setReturnArrays` so joined columns with the same name survive; Node.js 26, the engines floor, has it.
+- **`better-sqlite3`** is an optional peer dependency, used with `driver: 'better-sqlite3'`. Both drivers go through the same `Engine` surface and pass the same tests.
+- **No fallback.** Without an explicit `driver`, MarkdownSQL opens `node:sqlite`; it never switches to `better-sqlite3` on its own, so the driver is never a surprise. When the driver in use can't load, startup rejects with a `CONFIG` error naming the Node.js version and what to install.
+
+### Node.js version
+
+- `engines.node` is `>=26`, the Active LTS line when this was written (Node.js 26 "Lithium", Active LTS from 2026-10-28). CI tests Node.js 26 only. Node.js 24 and 22 are Maintenance LTS and no longer supported.
+
 ## Layout
 
 - `root/<dir>/` is a table. `dir` defaults to the SQL table name.
@@ -33,8 +43,8 @@ All three share the loader, validation, diagnostics, watcher and lifecycle (`cor
 
 ```text
 markdown files ──read──▶ parseMarkdown ──▶ buildRow ──▶ in-memory index ◀── query() / sqlite-proxy / pg-proxy
-      ▲                  (yaml AST →        (coerce +       (SQLite: better-sqlite3      (read-only
-      │                   JsonValue)         defaults)       or node:sqlite; PGlite)       guard)
+      ▲                  (yaml AST →        (coerce +       (SQLite: node:sqlite         (read-only
+      │                   JsonValue)         defaults)       or better-sqlite3; PGlite)   guard)
    fs.watch ──debounce──▶ queue ──▶ syncFile (checksum skip) ──▶ IndexBackend.apply ──▶ subscribe() / live()
 ```
 
@@ -50,7 +60,7 @@ markdown files ──read──▶ parseMarkdown ──▶ buildRow ──▶ in
 | `watcher.ts` | `fs.watch` per table folder, debounced per file. A missing file name in the event triggers a folder re-scan. |
 | `core.ts` | Shared by all three entry points: first load, `onInvalid`, the update queue, watcher, `subscribe`, `settled`, `reload`, `report` and `close`. |
 | `read-only.ts` | The statement prefix check and the `READ_ONLY` / `CLOSED` errors. |
-| `engine.ts` | The small synchronous SQLite driver surface (`exec`, `run`, `rows` as arrays, so joined columns with the same name survive, and `table` with column names) and the SQLite `IndexBackend`. |
+| `engine.ts` | The small synchronous SQLite driver surface (`exec`, `run`, `rows` as arrays, so joined columns with the same name survive, and `table` with column names), driver selection and the SQLite `IndexBackend`. |
 | `drizzle/drizzle-md.ts` | The `markdown-sql/drizzle` entry point: creates the Drizzle db with `drizzle-orm/sqlite-proxy`. |
 | `pg/schema.ts` | The Postgres `TableDialect` (`pgTable`, array and enum column types, SQL defaults compiled as `::text`) and `CREATE TYPE … AS ENUM`. |
 | `pg/indexes.ts` | `CREATE INDEX` for the `index()` / `uniqueIndex()` declared in each `pgTable`. |
@@ -127,7 +137,7 @@ Ideas taken from Nuxt Content v3's dev mode: hash each file and skip unchanged o
 
 ## Version 1 scope
 
-- In: read-only queries, typed columns, defaults, validation (`throw` or `skip` with `onDiagnostic`), drift report, watcher, `better-sqlite3` and `node:sqlite` drivers.
+- In: read-only queries, typed columns, defaults, validation (`throw` or `skip` with `onDiagnostic`), drift report, watcher, `node:sqlite` (default) and `better-sqlite3` drivers.
 - Out: writes, file migrations, nested folders, an on-disk index, unique and foreign key constraints in the index, generated columns.
 
 ## 0.2 scope: `markdown-sql/pg`
@@ -178,5 +188,4 @@ Type changes (e.g. text to timestamp) reuse `coerce.ts` to check every value bef
 
 ## Open questions
 
-- Should `better-sqlite3` become an optional peer dependency, with `node:sqlite` as the default once Node 22.16+ is the floor?
 - Should the watcher also watch `root` so table folders created later are picked up?

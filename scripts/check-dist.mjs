@@ -4,12 +4,18 @@ import { readFile } from 'node:fs/promises';
 const read = (file) => readFile(new URL(`../${file}`, import.meta.url), 'utf8');
 const failures = [];
 
-// Both SQLite entry points open node:sqlite on request.
+// Both SQLite entry points open node:sqlite by default and better-sqlite3 on request.
 for (const file of ['dist/index.js', 'dist/index.cjs', 'dist/drizzle.js', 'dist/drizzle.cjs']) {
   const code = await read(file);
   // node:sqlite only exists with the prefix; a bundler that strips it breaks driver: 'node:sqlite'.
   if (!code.includes("import('node:sqlite')") && !code.includes('import("node:sqlite")')) {
     failures.push(`${file}: expected import('node:sqlite')`);
+  }
+  // better-sqlite3 is an optional peer: only a lazy import() may load it, never a top-level one.
+  if (
+    /(?:^|\n)\s*import[^(\n]*['"]better-sqlite3['"]|require\(['"]better-sqlite3['"]\)/.test(code)
+  ) {
+    failures.push(`${file}: loads the optional peer better-sqlite3 eagerly`);
   }
   if (/(?:import\(|from |require\()['"]sqlite['"]/.test(code)) {
     failures.push(`${file}: imports 'sqlite' without the node: prefix`);
