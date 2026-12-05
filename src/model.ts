@@ -61,7 +61,10 @@ export interface ColumnSpec {
 }
 
 export interface ColumnModel {
-  /** Frontmatter key (the Drizzle property name, or the MarkdownSQL column name). */
+  /**
+   * Frontmatter key (the Drizzle property name, or the MarkdownSQL column name). Frontmatter may
+   * also use `name` when it differs and is not another column's key.
+   */
   readonly key: string;
   /** SQL column name. */
   readonly name: string;

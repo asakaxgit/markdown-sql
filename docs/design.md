@@ -26,7 +26,7 @@ All three share the loader, validation, diagnostics, watcher and lifecycle (`cor
 
 - `root/<dir>/` is a table. `dir` defaults to the SQL table name.
 - `root/<dir>/<key>.md` is a row. The file name without the extension fills the key column (`id` by default, or `tables.<name>.key`).
-- YAML frontmatter keys fill columns by name (the Drizzle **property name** in the Drizzle entry points).
+- YAML frontmatter keys fill columns by name: the Drizzle **property name** in the Drizzle entry points, or the column's SQL name when it differs (`author_id` for `authorId: text('author_id')`). Both in one file is a `duplicate-key` diagnostic. A SQL name that is also another column's property name is not an alias, so an exact property name always wins and the mapping stays unambiguous.
 - The markdown body fills the body column (`body` by default, `tables.<name>.body`, or `false`).
 
 ## Architecture
@@ -179,5 +179,4 @@ Type changes (e.g. text to timestamp) reuse `coerce.ts` to check every value bef
 ## Open questions
 
 - Should `better-sqlite3` become an optional peer dependency, with `node:sqlite` as the default once Node 22.16+ is the floor?
-- Frontmatter keys match Drizzle property names. Should SQL column names (e.g. `author_id`) also be accepted?
 - Should the watcher also watch `root` so table folders created later are picked up?
